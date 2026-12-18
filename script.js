@@ -52,19 +52,25 @@
     document.querySelector('.cover .to b').textContent=n;document.getElementById('nm').value=n;
   }
   guest();addEventListener('hashchange',guest);
-  // Reservasi / guestbook — tersimpan di browser pengunjung.
+  // Reservasi / guestbook — tersimpan di Google Sheets (dibagi ke semua pengunjung).
+  // Isi dengan URL Web App Google Apps Script (lihat apps-script.gs & PANDUAN-UCAPAN.md).
+  var GUEST_API='https://script.google.com/macros/s/AKfycbwnvtvq3R7749KSc1LX_zKTS3y3ibHlL121vv3mHl6Drn4yFL_9gV0pvmj9vkqEdgRiew/exec';
   var guestKey='rizal-resa-guestbook-v1';
   var guestList=document.getElementById('guestList');
   var guestCount=document.getElementById('guestCount');
+  var form=document.getElementById('f');
+  var submitBtn=form.querySelector('button[type=submit]');
+  var guests=[];
 
-  function loadGuests(){
-    var data=[];
-    try{data=JSON.parse(localStorage.getItem(guestKey)||'[]')}catch(e){}
+  function readCache(){var d=[];try{d=JSON.parse(localStorage.getItem(guestKey)||'[]')}catch(e){}return Array.isArray(d)?d:[]}
+  function writeCache(d){try{localStorage.setItem(guestKey,JSON.stringify(d.slice(-200)))}catch(e){}}
+
+  function render(){
     guestList.innerHTML='';
-    if(!data.length){
+    if(!guests.length){
       guestList.innerHTML='<div class="guest-empty">Belum ada ucapan. Jadilah yang pertama mengisi.</div>';
     }else{
-      data.slice().reverse().forEach(function(g){
+      guests.slice().reverse().forEach(function(g){
         var item=document.createElement('article');
         item.className='guest-item';
         var head=document.createElement('div'); head.className='guest-meta';
@@ -77,26 +83,60 @@
         guestList.appendChild(item);
       });
     }
-    guestCount.textContent=data.length+' ucapan';
+    guestCount.textContent=guests.length+' ucapan';
   }
 
-  document.getElementById('f').onsubmit=function(e){
-    e.preventDefault();
-    var name=document.getElementById('nm').value.trim();
-    var status=document.getElementById('st').value;
-    var people=document.getElementById('jm').value;
-    var message=document.getElementById('uc').value.trim();
-    if(!name||!message)return;
+  // Ambil daftar ucapan dari server (atau cache lokal bila API belum diatur).
+  function loadGuests(){
+    if(!GUEST_API){guests=readCache();render();return Promise.resolve()}
+    return fetch(GUEST_API+'?t='+Date.now(),{cache:'no-store'})
+      .then(function(r){return r.json()})
+      .then(function(d){
+        if(d&&Array.isArray(d.data)){guests=d.data;writeCache(guests);render()}
+      })
+      .catch(function(){if(!guests.length){guests=readCache();render()}});
+  }
 
-    var data=[];
-    try{data=JSON.parse(localStorage.getItem(guestKey)||'[]')}catch(e){}
-    data.push({name:name,status:status,people:people,message:message,time:Date.now()});
-    try{localStorage.setItem(guestKey,JSON.stringify(data))}catch(e){}
-    document.getElementById('uc').value='';
-    loadGuests();
-    document.getElementById('guestbook').scrollIntoView({behavior:'smooth',block:'center'});
+  form.onsubmit=function(e){
+    e.preventDefault();
+    var entry={
+      name:document.getElementById('nm').value.trim().slice(0,60),
+      status:document.getElementById('st').value,
+      people:document.getElementById('jm').value,
+      message:document.getElementById('uc').value.trim().slice(0,500),
+      time:Date.now()
+    };
+    if(!entry.name||!entry.message)return;
+
+    var label=submitBtn.textContent;
+    submitBtn.disabled=true;submitBtn.textContent='Mengirim...';
+    function done(){
+      submitBtn.disabled=false;submitBtn.textContent=label;
+      document.getElementById('uc').value='';
+      render();
+      document.getElementById('guestbook').scrollIntoView({behavior:'smooth',block:'center'});
+    }
+
+    if(!GUEST_API){guests.push(entry);writeCache(guests);done();return}
+
+    // text/plain agar tidak memicu preflight CORS pada Apps Script.
+    fetch(GUEST_API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(entry)})
+      .then(function(r){return r.json()})
+      .then(function(d){
+        if(!d||!d.ok)throw new Error('gagal');
+        guests.push(entry);writeCache(guests);done();
+        loadGuests();
+      })
+      .catch(function(){
+        submitBtn.disabled=false;submitBtn.textContent=label;
+        alert('Maaf, ucapan belum terkirim. Periksa koneksi internet lalu coba lagi.');
+      });
   };
+
   loadGuests();
+  // Segarkan otomatis agar ucapan baru dari tamu lain muncul.
+  setInterval(function(){if(!document.hidden)loadGuests()},30000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)loadGuests()});
 })();
 
 // EFEK GELEMBUNG — ditambahkan dari kode_bubble_sage
